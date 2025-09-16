@@ -42,4 +42,4 @@ pip install -r requirements.txt
 
 ## Demo and instructions
 
-Experiments are separated into two main scripts, one for each neural network model: `mnn_main.py` for the minimal neural network and `dnn_main.py` for the deep neural network. These can be run through the `python` command. The expected run times are approximately 8 hours and on the order of one week, respectively. Data produced from these experiments are available at... Analysis of the data, including the reproduction of all results shown in the paper, is in the Jupyter notebooks `mnn_analysis.ipynb` and `dnn_analysis.ipynb`.
+Experiments are separated into two main scripts, one for each neural network model: `mnn_main.py` for the minimal neural network and `dnn_main.py` for the deep neural network. These can be run through the `python` command. The expected run times are approximately 8 hours and on the order of one week, respectively. Data will be made available before publication. Analysis of the data, including the reproduction of all results shown in the paper, is in the Jupyter notebooks `mnn_analysis.ipynb` and `dnn_analysis.ipynb`.
