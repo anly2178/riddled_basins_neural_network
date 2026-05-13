@@ -37,8 +37,8 @@ def load_wcat(net, layer_type, layer_num):
     w_cat = np.concatenate((win, wout), axis=1)
     return w_cat
 
-def find_zero_neurons(weights, net='vgg12', threshold=1e-2):
-    net = unflatten_params(weights, net='vgg12')
+def find_zero_neurons(weights, net='vgg12', threshold=1e-2, bias=False):
+    net = unflatten_params(weights, net='vgg12', bias=bias)
     zero_neurons = []
     for layer_type in ['Conv', 'Dense']:
         layer_num = 0
@@ -49,9 +49,9 @@ def find_zero_neurons(weights, net='vgg12', threshold=1e-2):
                 layer_num += 1
             except KeyError:
                 break
-    return np.array(zero_neurons)
+    return np.array(zero_neurons, dtype=bool)
 
-def process_imaging(path, idxs, lvals, resolution, target_destination):
+def process_imaging(path, idxs, lvals, resolution, target_destination, bias=False):
     """Visualize imaging results."""
     # Loop through all files in the directory to get results
     lres = np.sum(lvals)
@@ -83,7 +83,7 @@ def process_imaging(path, idxs, lvals, resolution, target_destination):
             # Find destination
             for i in range(final_states.shape[0]):
                 weights = final_states[i]
-                bool_array = find_zero_neurons(weights, net='vgg12', threshold=1e-2)
+                bool_array = find_zero_neurons(weights, net='vgg12', threshold=1e-2, bias=bias)
                 destination = bool_array.dot(1 << np.arange(bool_array.size - 1, -1, -1))
                 sub_results[prev_checkpoint+i, 0] = destination
                 if destination == target_destination:
@@ -111,8 +111,8 @@ def plot_learning_curves(path):
     train_losses = data['train_losses']
     test_accuracies = data['test_accuracies']
 
-    fig, axes = plt.subplots(1,2)
-    fig.set_size_inches(6, 2)
+    fig, axes = plt.subplots(2,1)
+    fig.set_size_inches(3, 3)
     # Plot the training loss
     ax = axes[0]
     ax.plot(train_losses, label='Train Loss', color='#377eb8')
@@ -120,7 +120,7 @@ def plot_learning_curves(path):
     ax.set_ylabel('Training loss')
     ax.spines['top'].set_visible(False)
     ax.spines['right'].set_visible(False)
-    ax.set_yticks([1.85, 1.9, 1.95, 2])
+    # ax.set_yticks([1.85, 1.9, 1.95, 2])
 
     # Plot the test accuracy
     ax = axes[1]
@@ -136,9 +136,12 @@ def plot_learning_curves(path):
     print("Min loss: ", np.min(train_losses))
     print("Max accuracy: ", np.max(test_accuracies))
     
-def plot_all_norms(path, net):
-    final_state = np.load(path)
-    net = unflatten_params(final_state, net=net)
+def plot_all_norms(path, net, bias=False, batch_norm=False):
+    if "npz" in path:
+        final_state = np.load(path)['params']
+    else:
+        final_state = np.load(path)
+    net = unflatten_params(final_state, net=net, bias=bias, batch_norm=batch_norm)
     xs = []
     ys = []
     labels = []
@@ -162,9 +165,12 @@ def plot_all_norms(path, net):
     ax.legend(ncol=3, bbox_to_anchor=(0.5, 1.05))
     plt.show()
     
-def plot_all_norms_scatter(path):
-    final_state = np.load(path + 'final_state.npy')
-    net = unflatten_params(final_state, net='vgg12')
+def plot_all_norms_scatter(path, net="vgg12", bias=False, batch_norm=False):
+    if "npz" in path:
+        final_state = np.load(path)['params']
+    else:
+        final_state = np.load(path)
+    net = unflatten_params(final_state, net=net, bias=bias, batch_norm=batch_norm)
     colors = ['#377eb8', '#377eb8', '#377eb8', '#e41a1c',]
     fig, ax = plt.subplots()
     layer = 0
@@ -189,28 +195,33 @@ def plot_all_norms_scatter(path):
                 ax.plot(x, y, markersize=5, marker='o', linestyle='none', color=colors[color_idx], label=label, clip_on=False)
             else:
                 ax.plot(x, y, markersize=5, marker='o', linestyle='none', color=colors[color_idx], clip_on=False)
-            if layer_type == 'Dense' and layer_num == 2:
-                print(norms)
+            # Print zero neurons
+            zero_neurons = np.where(norms < 1e-1)[0]
+            print(f'{layer_type} {layer_num} zero neurons: {zero_neurons}, norms: {norms[zero_neurons]}')
     return fig, ax
 
-def plot_small_norms_scatter(path):
-    final_state = np.load(path + 'final_state.npy')
-    net = unflatten_params(final_state, net='vgg12')
+def plot_norms_scatter(path, layer_type, layer_num, net="vgg12", bias=False, batch_norm=False):
+    if "npz" in path:
+        final_state = np.load(path)['params']
+    else:        
+        final_state = np.load(path)
+    net = unflatten_params(final_state, net=net, bias=bias, batch_norm=batch_norm)
     color = '#e41a1c'
     fig, ax = plt.subplots()
-    layer_type = 'Dense'
-    layer_num = 1
     w_cat = load_wcat(net, layer_type, layer_num)
     norms = np.linalg.norm(w_cat, axis=1)
-    x = np.ones(len(norms)) * 11
+    x = np.ones(len(norms)) 
     y = norms
     ax.semilogy(x, y, markersize=5, marker='o', linestyle='none', color=color)
+    # Replace 1 with layer number for x-axis
+    ax.set_xticks([1])
+    ax.set_xticklabels([f'{layer_type} {layer_num}'])
     return fig, ax
     
-def plot_vanishing_count(path, net):
+def plot_vanishing_count(path, net, bias=False):
     vanishing_count = np.load(path + 'image/vanishing_count.npy')
     final_state = np.load(path + 'final_state.npy')
-    net = unflatten_params(final_state, net=net)
+    net = unflatten_params(final_state, net=net, bias=bias)
     xs = []
     ys = []
     labels = []

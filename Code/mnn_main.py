@@ -7,6 +7,9 @@ from mnn_helper import flat_to_mat, mat_to_flat
 import jax 
 import jax.numpy as jnp
 from tqdm import tqdm
+from mutils import njoin
+from constants import RT, CLUSTER
+from qsub_parser import job_setup, qsub
 
 ##### Load default config for convenience #####
 config_path = 'Code/saved_configs/default_config.py'
@@ -47,7 +50,7 @@ def run_convergence():
         config.save_file = f"Results/mnn/invariant_subspace/mnn_invariant_subspace_lr_{lr}.npz"
         mnnt.experiment(config) 
         
-def characterize_attractor(lr, T, calculate_lyapunov=True):
+def characterize_attractor(lr, T, calculate_lyapunov=True, calculate_eos=False):
     np.random.seed(0)
     e1 = np.array([1,1,0,0]) / np.sqrt(2) # Parallel
     e2 = np.array([0,0,1,1]) / np.sqrt(2) # Parallel
@@ -74,23 +77,31 @@ def characterize_attractor(lr, T, calculate_lyapunov=True):
     if not os.path.exists("Results/mnn/attractor/"):
         os.makedirs("Results/mnn/attractor/")
     np.save(f"Results/mnn/attractor/mnn_attractor_lr_{lr}.npy", trajectory)
-    if calculate_lyapunov:
+    if calculate_lyapunov or calculate_eos:
         # Get Lyapunov exponents at each step
         x = np.tensordot(trajectory, e1, axes=[0,0])
         y = np.tensordot(trajectory, e2, axes=[0,0])
         # Calculate Lyapunov exponents
         Q = basis.T
         local_lyapunov_exponents = np.zeros((4,len(x)))
+        leading_eigenvalues = np.zeros(len(x))
         for i in tqdm(range(len(x))):
             theta = x[i] * e1 + y[i] * e2
             hess = mnnt.hess_to_mat(mnnt.hessian(mnnt.loss)(flat_to_mat(theta, widths), X, Y, 'tanh'), widths)
-            # stability_matrix = np.eye(dim) - basis.T @ (learning_rates.reshape(4,1) * (basis @ hess)) # Layer-wise learning rates
-            stability_matrix = np.eye(dim) - lr * hess # Constant learning rate
-            Q, R = np.linalg.qr(stability_matrix @ Q)
-            local_lyapunov_exponents[:, i] = np.log(np.abs(np.diag(R)))
+            if calculate_eos:
+                leading_eigenvalues[i] = np.max(np.linalg.eigvals( hess ))
+            if calculate_lyapunov:
+                # stability_matrix = np.eye(dim) - basis.T @ (learning_rates.reshape(4,1) * (basis @ hess)) # Layer-wise learning rates
+                stability_matrix = np.eye(dim) - lr * hess # Constant learning rate
+                Q, R = np.linalg.qr(stability_matrix @ Q)
+                local_lyapunov_exponents[:, i] = np.log(np.abs(np.diag(R)))
         if not os.path.exists("Results/mnn/attractor/"):
             os.makedirs("Results/mnn/attractor/")
-        np.save(f"Results/mnn/attractor/lle_lr_{lr}.npy", local_lyapunov_exponents)
+        if calculate_lyapunov:
+            np.save(f"Results/mnn/attractor/lle_lr_{lr}.npy", local_lyapunov_exponents)
+        if calculate_eos:
+            np.save(f"Results/mnn/attractor/eos_lr_{lr}.npy", leading_eigenvalues)
+        
     
 def run_imaging(lr, mnmx, save_path, save_file, T=1000, resolution=1024):
     np.random.seed(0)
@@ -285,6 +296,38 @@ def run_imaging_hyperparameter_space(mnmx, scale='log'):
     if not os.path.exists("Results/mnn/hyperparameter/"):
         os.makedirs("Results/mnn/hyperparameter/")
     np.save(f"Results/mnn/hyperparameter/hyperparameter_{mnmx}_{resolution}.npy", destination)
+    
+def submit_eos(path, lrs, T):
+    mem = '4GB'
+    walltime = '24:00:00'
+    kwargss_all = []
+    for lr in lrs:    
+        kwargss_all.append({
+            'path': path,
+            'lr': lr,
+            'T': T
+            })
+    print(f'Total jobs: {len(kwargss_all)} \n')
+    script_name = "Code/mnn_eos.py"
+    select = 1; ncpus = 1
+    email = 'anly2178@uni.sydney.edu.au'
+    job_path = njoin(RT, 'PBSout')
+    nstack = 1  
+    commands, script_names, pbs_array_trues, kwargs_qsubs =\
+            job_setup(script_name, kwargss_all,
+                    ncpus=ncpus,
+                    ngpus=0,
+                    select=select, 
+                    walltime=walltime,
+                    mem=mem,
+                    email=email,
+                    job_path=job_path,
+                    nstack=nstack,
+                    cluster=CLUSTER)
+
+    for i in range(len(commands)):
+        qsub(f'{commands[i]} {script_names[i]}', pbs_array_trues[i], path=job_path, **kwargs_qsubs[i])  
+        
 
 if __name__ == "__main__":
     #######################################################################
@@ -344,3 +387,10 @@ if __name__ == "__main__":
     
     ##### Uncertainty exponent for schematic - 1 min #####
     calculate_uncertainty_exponent_schematic(lr=2.5)
+    
+    ##### EoS and chaos phase diagram #####
+    # Submit batch job
+    path = "Results/mnn/eos/"
+    lrs = np.arange(0.1, 3.1, 0.1)
+    T = int(1e5)
+    submit_eos(path, lrs, T)

@@ -15,6 +15,7 @@ if not args.parallel:
 import jax
 import jax.numpy as jnp
 import optax
+import flax.linen as nn
 from flax.training.train_state import TrainState
 import numpy as np
 from dnn_main import load_dataset, compute_accuracy, compute_loss, unflatten_params
@@ -107,9 +108,17 @@ if __name__ == '__main__':
     # Load dataset
     train_ds, test_ds = load_dataset(batch_size=args.batch_size, dataset=args.dataset, label_noise=args.label_noise)
     
+    # Get activation function
+    if args.activation == 'tanh':
+        activation = nn.tanh
+    elif args.activation == 'relu':
+        activation = nn.relu
+    else:
+        raise ValueError("Invalid activation function")
+    
     # Get apply function
     if args.net == 'vgg12':
-        model = VGG12(bias=args.bias)
+        model = VGG12(bias=args.bias, activation=activation)
     apply_fn = model.apply
     
     if args.mode == 'bit' or args.mode == 'random':
@@ -141,6 +150,7 @@ if __name__ == '__main__':
     while ntrained < to_train:
         ntrained += 1
         param_idx = param_idxs[ntrained-1]
+        # If state can be loaded from uncertainty results then skip training
         state = custom_create_train_state(param_idx, args.net, apply_fn, args.bias, args.lr, args.momentum, args.weight_decay, args.mode, reference=reference, magnitude=args.magnitude)
         # Training loop
         for epoch in range(args.epochs):

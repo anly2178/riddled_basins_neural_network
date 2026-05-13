@@ -341,6 +341,23 @@ def conduct_experiment(saved_config=None):
         import config as config
     return experiment(config)
 
+def hessian(loss_func):
+    """Calculate Hessian matrix."""
+    return jax.jit(jax.jacfwd(jax.jacrev(loss_func)), static_argnums=(3,))
+
+def hess_to_mat(hess, widths):
+    """Convert result of hessian function to a matrix."""
+    hess_mat = []
+    for r in range(len(hess)):
+        row = []
+        for c in range(len(hess[0])):
+            r_params = int(widths[r] * widths[r+1])
+            c_params = int(widths[c] * widths[c+1])
+            row.append( hess[r][c].reshape(r_params, c_params) )
+        row = jnp.concatenate(row, axis=1)
+        hess_mat.append( row )
+    return jnp.concatenate(hess_mat, axis=0)
+
 # def restart(config):
 #     """Hacky method to restart the job with the same config."""
 #     # Save config file for restarts

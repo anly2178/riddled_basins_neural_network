@@ -15,14 +15,16 @@ This software has been tested on `python==3.10.15` with the following dependenci
 numpy 1.26.4
 scipy 1.12.0
 matplotlib 3.10.0
-tensorflow 2.18.0
+tensorflow 2.20.0
 tensorflow-datasets 4.9.7
 tqdm 4.66.5
 flax 0.10.5 
 jax 0.6.0
 jaxlib 0.6.0
 optax 0.2.4
+orbax-checkpoint 0.11.33
 cmasher 1.9.2
+transformers 4.55.4
 ```
 
 ## Installation guide
@@ -42,4 +44,6 @@ pip install -r requirements.txt
 
 ## Demo and instructions
 
-Experiments are separated into two main scripts, one for each neural network model: `mnn_main.py` for the minimal neural network and `dnn_main.py` for the deep neural network. These can be run through the `python` command from the parent directory, e.g., `python Code/mnn_main.py`. The expected run times are approximately 8 hours and on the order of one week, respectively. Data will be made available before publication. Analysis of the data, including the reproduction of all results shown in the paper, is in the Jupyter notebooks `mnn_analysis.ipynb` and `dnn_analysis.ipynb`.
+Experiments are separated into several scripts: `mnn_main.py` for the minimal neural network; `dnn_main.py` for experiments labeled VGG-main, VGG-nln, VGG-bias and VGG-ReLU; scripts inside `Code/experiments/` (e.g., `BERT.py`) for experiments labeled VGG-GD, VGG-L1, Res-SGD, Res-AdamW, BERT. For custom architectures and experiments, we recommend following the framework used in the scripts within `Code/experiments/`. These can be run through the `python` command from the parent directory, e.g., `python Code/mnn_main.py` or `python Code/experiments/BERT.py`. The expected run times are approximately 12 hours for the minimal neural network and approximately 6 weeks across all 9 deep neural network experiments (assuming access to GPU).
+
+Data will be made available before publication. Analysis of the data, including the reproduction of all results shown in the paper, is in the Jupyter notebooks `mnn_analysis.ipynb` (for minimal neural network results), `dnn_analysis.ipynb` (for VGG-main results) and `supplementary_dnn_analysis.ipynb` (for all other results, including those in Supplementary Information). 
