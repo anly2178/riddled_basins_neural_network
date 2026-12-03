@@ -13,11 +13,18 @@ def characterize_attractor(lr, T, path, calculate_lyapunov=True, calculate_eos=F
     e2 = np.array([0,0,1,1]) / np.sqrt(2) # Parallel
     e3 = np.array([1,-1,0,0]) / np.sqrt(2) # Transverse
     e4 = np.array([0,0,1,-1]) / np.sqrt(2) # Transverse
-    basis = np.array([e1,e2,e3,e4])
+    # Longitudinal basis
+    E_par = np.column_stack([e1,e2])
+    # Transverse basis
+    E_perp = np.column_stack([e3,e4])
     # Load data
     print(os.getcwd())
     data = np.load("Code/saved_datasets/mnn_dataset.npz")
     X = data["X"]; Y = data["Y"]
+    def loss_fn(params):
+        return mnnt.loss(params, X, Y, 'tanh')
+    grad_fn = jax.jit(jax.grad(loss_fn))
+    hess_fn = jax.jit(jax.hessian(loss_fn))
     # Model
     widths = [1,2,1]
     dim = 4
@@ -31,8 +38,8 @@ def characterize_attractor(lr, T, path, calculate_lyapunov=True, calculate_eos=F
         trajectory = [theta]
         for i in range(T):
             # Compute Hessian
-            _grad = jax.grad(mnnt.loss)(_theta, X, Y, 'tanh')
-            _theta = jax.tree_util.tree_map(lambda t, g, lr: t - lr*g, _theta, _grad, [lr,lr])
+            _grad = grad_fn(_theta)
+            _theta = jax.tree_util.tree_map(lambda t, g: t - lr * g, _theta, _grad)
             trajectory.append( mat_to_flat(_theta) )
         trajectory = np.stack(trajectory, axis=-1)
         if not os.path.exists(path):
@@ -43,19 +50,26 @@ def characterize_attractor(lr, T, path, calculate_lyapunov=True, calculate_eos=F
         x = np.tensordot(trajectory, e1, axes=[0,0])
         y = np.tensordot(trajectory, e2, axes=[0,0])
         # Calculate Lyapunov exponents
-        Q = basis.T
+        Q_par = np.eye(2)
+        Q_perp = np.eye(2)
         local_lyapunov_exponents = np.zeros((4,len(x)))
         leading_eigenvalues = np.zeros(len(x))
         for i in tqdm(range(len(x))):
             theta = x[i] * e1 + y[i] * e2
-            hess = mnnt.hess_to_mat(mnnt.hessian(mnnt.loss)(flat_to_mat(theta, widths), X, Y, 'tanh'), widths)
+            hess = mnnt.hess_to_mat(hess_fn(flat_to_mat(theta, widths)), widths)
             if calculate_eos:
                 leading_eigenvalues[i] = np.max(np.linalg.eigvals( hess ))
             if calculate_lyapunov:
-                # stability_matrix = np.eye(dim) - basis.T @ (learning_rates.reshape(4,1) * (basis @ hess)) # Layer-wise learning rates
                 stability_matrix = np.eye(dim) - lr * hess # Constant learning rate
-                Q, R = np.linalg.qr(stability_matrix @ Q)
-                local_lyapunov_exponents[:, i] = np.log(np.abs(np.diag(R)))
+                # Project onto blocks
+                J_par = E_par.T @ stability_matrix @ E_par
+                J_perp = E_perp.T @ stability_matrix @ E_perp
+                # Independent QR iterations
+                Q_par, R_par = np.linalg.qr(J_par @ Q_par)
+                Q_perp, R_perp = np.linalg.qr(J_perp @ Q_perp)
+                # Exponents
+                local_lyapunov_exponents[:2, i] = np.log(np.abs(np.diag(R_par)))
+                local_lyapunov_exponents[2:, i] = np.log(np.abs(np.diag(R_perp)))
         if not os.path.exists(path):
             os.makedirs(path)
         if calculate_lyapunov:

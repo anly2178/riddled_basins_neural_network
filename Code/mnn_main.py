@@ -52,14 +52,22 @@ def run_convergence():
         
 def characterize_attractor(lr, T, calculate_lyapunov=True, calculate_eos=False):
     np.random.seed(0)
+    # Attractor in P+
     e1 = np.array([1,1,0,0]) / np.sqrt(2) # Parallel
     e2 = np.array([0,0,1,1]) / np.sqrt(2) # Parallel
     e3 = np.array([1,-1,0,0]) / np.sqrt(2) # Transverse
     e4 = np.array([0,0,1,-1]) / np.sqrt(2) # Transverse
-    basis = np.array([e1,e2,e3,e4])
+    # Longitudinal basis
+    E_par = np.column_stack([e1,e2])
+    # Transverse basis
+    E_perp = np.column_stack([e3,e4])
     # Load data
     data = np.load("Code/saved_datasets/mnn_dataset.npz")
     X = data["X"]; Y = data["Y"]
+    def loss_fn(params):
+        return mnnt.loss(params, X, Y, 'tanh')
+    grad_fn = jax.jit(jax.grad(loss_fn))
+    hess_fn = jax.jit(jax.hessian(loss_fn))
     # Model
     widths = [1,2,1]
     dim = 4
@@ -70,9 +78,9 @@ def characterize_attractor(lr, T, calculate_lyapunov=True, calculate_eos=False):
     trajectory = [theta]
     for i in range(T):
         # Compute Hessian
-        _grad = jax.grad(mnnt.loss)(_theta, X, Y, 'tanh')
-        _theta = jax.tree_util.tree_map(lambda t, g, lr: t - lr*g, _theta, _grad, [lr,lr])
-        trajectory.append( mat_to_flat(_theta) )
+        _grad = grad_fn(_theta)
+        _theta = jax.tree_util.tree_map(lambda t, g: t - lr * g, _theta, _grad)
+        trajectory.append(mat_to_flat(_theta))
     trajectory = np.stack(trajectory, axis=-1)
     if not os.path.exists("Results/mnn/attractor/"):
         os.makedirs("Results/mnn/attractor/")
@@ -82,26 +90,32 @@ def characterize_attractor(lr, T, calculate_lyapunov=True, calculate_eos=False):
         x = np.tensordot(trajectory, e1, axes=[0,0])
         y = np.tensordot(trajectory, e2, axes=[0,0])
         # Calculate Lyapunov exponents
-        Q = basis.T
+        Q_par = np.eye(2)
+        Q_perp = np.eye(2)
         local_lyapunov_exponents = np.zeros((4,len(x)))
         leading_eigenvalues = np.zeros(len(x))
         for i in tqdm(range(len(x))):
             theta = x[i] * e1 + y[i] * e2
-            hess = mnnt.hess_to_mat(mnnt.hessian(mnnt.loss)(flat_to_mat(theta, widths), X, Y, 'tanh'), widths)
+            hess = mnnt.hess_to_mat(hess_fn(flat_to_mat(theta, widths)), widths)
             if calculate_eos:
                 leading_eigenvalues[i] = np.max(np.linalg.eigvals( hess ))
             if calculate_lyapunov:
-                # stability_matrix = np.eye(dim) - basis.T @ (learning_rates.reshape(4,1) * (basis @ hess)) # Layer-wise learning rates
                 stability_matrix = np.eye(dim) - lr * hess # Constant learning rate
-                Q, R = np.linalg.qr(stability_matrix @ Q)
-                local_lyapunov_exponents[:, i] = np.log(np.abs(np.diag(R)))
+                # Project onto blocks
+                J_par = E_par.T @ stability_matrix @ E_par
+                J_perp = E_perp.T @ stability_matrix @ E_perp
+                # Independent QR iterations
+                Q_par, R_par = np.linalg.qr(J_par @ Q_par)
+                Q_perp, R_perp = np.linalg.qr(J_perp @ Q_perp)
+                # Exponents
+                local_lyapunov_exponents[:2, i] = np.log(np.abs(np.diag(R_par)))
+                local_lyapunov_exponents[2:, i] = np.log(np.abs(np.diag(R_perp)))
         if not os.path.exists("Results/mnn/attractor/"):
             os.makedirs("Results/mnn/attractor/")
         if calculate_lyapunov:
             np.save(f"Results/mnn/attractor/lle_lr_{lr}.npy", local_lyapunov_exponents)
         if calculate_eos:
             np.save(f"Results/mnn/attractor/eos_lr_{lr}.npy", leading_eigenvalues)
-        
     
 def run_imaging(lr, mnmx, save_path, save_file, T=1000, resolution=1024):
     np.random.seed(0)
@@ -131,7 +145,7 @@ def run_imaging(lr, mnmx, save_path, save_file, T=1000, resolution=1024):
     # Run experiment
     mnnt.experiment(config)
     
-def calculate_uncertainty_exponent(lr=2.5):
+def calculate_uncertainty_exponent(lr=2.7):
     np.random.seed(0)
     # Basis vectors
     e1 = np.array([1,1,0,0]) / np.sqrt(2)
@@ -140,8 +154,8 @@ def calculate_uncertainty_exponent(lr=2.5):
     e4 = np.array([0,0,1,-1]) / np.sqrt(2) 
     basis = np.array([e1,e2,e3,e4])
     # Reference point at a fixed distance 
-    d_p = 1 # Distance from P+
-    d_m = 1 # Distance from P-
+    d_p = 4 # Distance from P+
+    d_m = 4 # Distance from P-
     N = 10000 # Number of ICs for each epsilon
     T = 1000 # Number of iterations
     # Load data
@@ -331,7 +345,7 @@ def submit_eos(path, lrs, T):
 
 if __name__ == "__main__":
     #######################################################################
-    #                 MINIMAL NEURAL NETWORK - total time = 8 hrs
+    #                 MINIMAL NEURAL NETWORK - total time = 2 hrs
     #######################################################################
 
     ##### Create random dataset; save for reproducibility #####
@@ -340,35 +354,27 @@ if __name__ == "__main__":
     ##### Show convergence to invariant subspace - 10 min #####
     run_convergence()
 
-    #### Lyapunov exponents of the chaotic attractor - 6 hrs #####
-    characterize_attractor(2.5, int(1e5), calculate_lyapunov=True)
+    #### Lyapunov exponents of the chaotic attractor - 1 min #####
+    characterize_attractor(2.7, int(1e5), calculate_lyapunov=True)
 
     ##### Riddled basins - 5 min each #####
     #-----True riddling-----
-    run_imaging(2.5, [0,8,0,6], "Results/mnn/basins/", "riddled_lr_2.5.npz", T=1000, resolution=1024)    
+    run_imaging(2.7, [0,5,0,4], "Results/mnn/basins/", "riddled_lr_2.7.npz", T=1000, resolution=1024)    
     #-----Zoom in ("uninteresting" region)-----
-    run_imaging(2.5, [0,0.5,1.5,2], "Results/mnn/basins/", "riddled_lr_2.5_zoom1.npz", T=1000, resolution=1024)
+    run_imaging(2.7, [0.2,0.5,1.5,1.8], "Results/mnn/basins/", "riddled_lr_2.7_zoom1.npz", T=1000, resolution=1024)
     #-----Zoom in ("interesting" region)-----
-    run_imaging(2.5, [1,2.8,0.3,2.7], "Results/mnn/basins/", "riddled_lr_2.5_zoom2.npz", T=1000, resolution=1024)
+    run_imaging(2.7, [1,3,1,3], "Results/mnn/basins/", "riddled_lr_2.7_zoom2.npz", T=1000, resolution=1024)
     #-----Zoom in (further zoom)-----
-    run_imaging(2.5, [1.8,2,0.5,0.7], "Results/mnn/basins/", "riddled_lr_2.5_zoom3.npz", T=1000, resolution=1024)
-    #-----Further magnifications around a point-----
-    centre = [0.539, 1.819]
-    radius = 10**np.arange(-2,-7,-1, dtype=float)    
-    for i,r in enumerate(radius):
-        mnmx = [centre[1]-r,centre[1]+r,centre[0]-r,centre[0]+r]
-        run_imaging(2.5, mnmx, "Results/mnn/basins/", f"riddled_lr_2.5_zoom{int(i+4)}.npz", T=1000, resolution=1024)
+    run_imaging(2.7, [1.3,1.5,1.9,2.1], "Results/mnn/basins/", "riddled_lr_2.7_zoom3.npz", T=1000, resolution=1024)
     
     ##### Uncertainty exponent - 1 min #####
-    calculate_uncertainty_exponent(lr=2.5)
+    calculate_uncertainty_exponent(lr=2.7)
     
     ##### Robustness - 5 min each #####
     #-----No riddling-----
     run_imaging(0.1, [0,15,0,8], "Results/mnn/robustness/", "no_riddling_lr_0.1.npz", T=1000, resolution=1024)
     #-----Pseudoriddling-----
     run_imaging(1, [0,15,0,8], "Results/mnn/robustness/", "pseudoriddling_lr_1.npz", T=1000, resolution=1024)
-    #-----True riddling-----
-    run_imaging(2.7, [0,5,0,4], "Results/mnn/robustness/", "riddled_lr_2.7.npz", T=1000, resolution=1024)
     #-----Riddling of chaotic transients-----
     run_imaging(3, [0,5,0,4], "Results/mnn/robustness/", "riddledlike_lr_3.npz", T=1000, resolution=1024)
     
@@ -384,6 +390,22 @@ if __name__ == "__main__":
     #### Corresponding basin in parameter space - 5 min each #####
     run_imaging(2.9, [0.539-1e-4,0.539+1e-4,1.819-1e-4,1.819+1e-4], "Results/mnn/hyperparameter/", "lr_2.9.npz", T=1000, resolution=1024)
     run_imaging(2.9, [0.539-1e-5,0.539+1e-5,1.819-1e-5,1.819+1e-5], "Results/mnn/hyperparameter/", "lr_2.9.npz", T=1000, resolution=1024)
+    
+    ##### Useful schematic from pseudoriddling case - 5 min each #####
+    #-----Riddledlike-----
+    run_imaging(2.5, [0,10,0,6], "Results/mnn/basins/", "riddled_lr_2.5.npz", T=1000, resolution=1024)
+    #-----Zoom in ("uninteresting" region)-----
+    run_imaging(2.5, [0,0.5,1.5,2], "Results/mnn/basins/", "riddled_lr_2.5_zoom1.npz", T=1000, resolution=1024)
+    #-----Zoom in ("interesting" region)-----
+    run_imaging(2.5, [1,2.8,0.3,2.7], "Results/mnn/basins/", "riddled_lr_2.5_zoom2.npz", T=1000, resolution=1024)
+    #-----Zoom in (further zoom)-----
+    run_imaging(2.5, [1.8,2,0.5,0.7], "Results/mnn/basins/", "riddled_lr_2.5_zoom3.npz", T=1000, resolution=1024)
+    #-----Further magnifications around a point-----
+    centre = [0.539, 1.819]
+    radius = 10**np.arange(-2,-7,-1, dtype=float)    
+    for i,r in enumerate(radius):
+        mnmx = [centre[1]-r,centre[1]+r,centre[0]-r,centre[0]+r]
+        run_imaging(2.5, mnmx, "Results/mnn/basins/", f"riddled_lr_2.5_zoom{int(i+4)}.npz", T=1000, resolution=1024)
     
     ##### Uncertainty exponent for schematic - 1 min #####
     calculate_uncertainty_exponent_schematic(lr=2.5)
